@@ -8,7 +8,9 @@ Dynamic MCP application scheduler and launcher for the ArtCraft desktop app suit
 
 ## Why It Exists
 
-This Go CLI replaces hardcoded single-app launch scripts (e.g. fixed port `setup.sh`) and static `mcp_config.json` files with:
+When working across multiple projects or running several ArtCraft desktop apps (or multiple instances of the same app) for different AI coding agents to control, manually hunting for open control ports and updating each agent's MCP configuration file quickly becomes tedious and error-prone.
+
+`artcraft-scheduler` makes initializing a workspace and your coding agents effortless: declare the ArtCraft apps your folder needs in `artcraft.yaml`, and it automatically finds free control ports, launches each app on its assigned port, and wires those dynamic ports directly into your coding agent MCP configs—replacing hardcoded single-app launch scripts (e.g. fixed-port `setup.sh`) and static `mcp_config.json` files with:
 
 - **Dynamic free port allocation** in `7000-9000` by default (YAML- and runtime-overridable), probing both `127.0.0.1:<port>` and `:<port>` before binding.
 - **Cross-process reservation safety** via advisory `flock` (`/tmp/artcraft-scheduler-ports.lock`) and atomic TTL-based reservations (`/tmp/artcraft-scheduler-reservations.json`, 30s TTL) with automatic pruning of expired and dead-PID entries.
