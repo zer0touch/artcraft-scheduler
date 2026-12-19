@@ -41,7 +41,7 @@ agent: antigravity
 # Runtime state tracking launched PIDs, ports, tokens, and per-target managed server keys.
 state_file: ".agents/artcraft-state.json"
 
-# Directory for detached app stdout/stderr logs (defaults to system temp dir).
+# Directory for detached app stdout/stderr logs (defaults to os.TempDir(): /tmp or $TMPDIR on macOS/Linux, %TEMP% on Windows).
 # log_dir: "/tmp"
 
 # Maximum time to wait for each control-port app to start listening ("15s", "500ms", or integer seconds).
@@ -50,6 +50,10 @@ startup_timeout: "15s"
 # Map syntax preserves declaration order and supports multiple instances of the same app.
 apps:
   # Default SolidCraft instance: allocates a free port in 7000-9000 and defaults allow_paths to [workspace].
+  # Optional per-instance binary overrides (~, ~/, ~\, and %VAR% are expanded):
+  #   Linux:   app_bin: "~/.local/bin/solidcraft", cli_bin: "~/.local/bin/solidcraft-cli"
+  #   Windows: app_bin: "C:/Program Files/SolidCraft/SolidCraft.exe"
+  #            cli_bin: "%LOCALAPPDATA%\\Programs\\SolidCraft\\solidcraft-cli.exe"
   solidcraft: {}
 
   # Second isolated SolidCraft instance with a sub-range override and explicit allow_paths.
@@ -87,9 +91,20 @@ apps:
 #     write_roots: ["./renders"]
 
 # Optional custom app specs or overrides merged onto built-in ArtCraft definitions:
+# (Built-in defaults adapt automatically to macOS, Linux, and Windows; override app_bin /
+# app_bin_candidates / cli_bin_candidates as needed for custom install locations.)
 # registry:
 #   solidcraft:
+#     # macOS example:
 #     app_bin: "/Applications/SolidCraft.app/Contents/MacOS/SolidCraft"
+#     # Linux example:
+#     # app_bin: "~/.local/bin/solidcraft"
+#     # cli_bin_candidates: ["~/.local/bin/solidcraft-cli", "solidcraft-cli"]
+#     # Windows example (forward slashes or escaped backslashes; %VAR% supported):
+#     # app_bin: "%LOCALAPPDATA%\\Programs\\SolidCraft\\SolidCraft.exe"
+#     # app_bin_candidates:
+#     #   - "C:/Program Files/SolidCraft/SolidCraft.exe"
+#     #   - "%LOCALAPPDATA%\\Programs\\SolidCraft\\SolidCraft.exe"
 #   custom-craft:
 #     display_name: "CustomCraft"
 #     app_bin: "/Applications/CustomCraft.app/Contents/MacOS/CustomCraft"

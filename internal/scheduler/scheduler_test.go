@@ -908,3 +908,52 @@ func TestInitWithOptionsAgentsAndListAgents(t *testing.T) {
 		t.Error("expected unknown agent error from InitWithOptions")
 	}
 }
+
+func TestListAppsResolvesAppBinCandidates(t *testing.T) {
+	svc := newTestService(t)
+	ws := t.TempDir()
+	binDir := t.TempDir()
+	appBin, cliBin := writeMockExecutables(t, binDir)
+
+	cfgYAML := fmt.Sprintf(`apps:
+  solidcraft: {}
+registry:
+  candcraft:
+    display_name: CandCraft
+    app_bin: /nonexistent/default/candcraft
+    app_bin_candidates:
+      - /nonexistent/missing/candcraft
+      - %q
+    cli_bin_candidates:
+      - %q
+    supports_control: true
+`, appBin, cliBin)
+	cfgPath := filepath.Join(ws, "cand.yaml")
+	if err := os.WriteFile(cfgPath, []byte(cfgYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	apps, err := svc.ListApps(Options{ConfigPath: cfgPath})
+	if err != nil {
+		t.Fatalf("ListApps failed: %v", err)
+	}
+
+	var found bool
+	for _, a := range apps {
+		if a.Name == "candcraft" {
+			found = true
+			if a.AppBin != appBin {
+				t.Errorf("candcraft AppBin = %q, want %q", a.AppBin, appBin)
+			}
+			if !a.AppInstalled {
+				t.Errorf("expected candcraft AppInstalled=true, got false")
+			}
+			if a.CLIBin != cliBin || !a.CLIInstalled {
+				t.Errorf("candcraft CLI = (%q, %v), want (%q, true)", a.CLIBin, a.CLIInstalled, cliBin)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("candcraft missing from ListApps")
+	}
+}

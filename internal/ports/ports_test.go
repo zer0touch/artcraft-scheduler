@@ -249,6 +249,14 @@ func findFreeContiguousPorts(t *testing.T, count int) int {
 
 func TestNewAllocatorDefaults(t *testing.T) {
 	a := NewAllocator()
+	wantLock := filepath.Join(os.TempDir(), "artcraft-scheduler-ports.lock")
+	wantRes := filepath.Join(os.TempDir(), "artcraft-scheduler-reservations.json")
+	if DefaultLockPath != wantLock {
+		t.Errorf("DefaultLockPath = %q, want %q", DefaultLockPath, wantLock)
+	}
+	if DefaultReservationPath != wantRes {
+		t.Errorf("DefaultReservationPath = %q, want %q", DefaultReservationPath, wantRes)
+	}
 	if a.LockPath != DefaultLockPath {
 		t.Errorf("LockPath = %q, want %q", a.LockPath, DefaultLockPath)
 	}
@@ -367,9 +375,9 @@ func TestAllocatorPrunesExpiredAndDeadPID(t *testing.T) {
 	r := Range{Min: base, Max: base + 2}
 
 	// Create a guaranteed dead PID by running a short-lived command to completion.
-	cmd := exec.Command("true")
+	cmd := exec.Command(os.Args[0], "-test.run=^$")
 	if err := cmd.Run(); err != nil {
-		t.Fatalf("run true: %v", err)
+		t.Fatalf("run helper subprocess: %v", err)
 	}
 	deadPID := cmd.Process.Pid
 
@@ -467,4 +475,34 @@ func TestAllocatorConcurrentGoroutines(t *testing.T) {
 	if len(seen) != workers {
 		t.Fatalf("allocated %d unique ports, want %d", len(seen), workers)
 	}
+}
+
+func TestIsPIDAliveAndLockFile(t *testing.T) {
+	if !isPIDAlive(os.Getpid()) {
+		t.Fatalf("isPIDAlive(os.Getpid()) = false, want true")
+	}
+	for _, bad := range []int{0, -1, -99999} {
+		if isPIDAlive(bad) {
+			t.Errorf("isPIDAlive(%d) = true, want false", bad)
+		}
+	}
+
+	cmd := exec.Command(os.Args[0], "-test.run=^$")
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("run helper subprocess: %v", err)
+	}
+	if isPIDAlive(cmd.Process.Pid) {
+		t.Fatalf("isPIDAlive(deadPID %d) = true, want false", cmd.Process.Pid)
+	}
+
+	lockPath := filepath.Join(t.TempDir(), "test.lock")
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		t.Fatalf("open lock file: %v", err)
+	}
+	defer f.Close()
+	if err := lockFile(f); err != nil {
+		t.Fatalf("lockFile failed: %v", err)
+	}
+	unlockFile(f)
 }

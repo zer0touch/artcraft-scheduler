@@ -6,7 +6,6 @@ import (
 	"io"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -770,14 +769,14 @@ func (s *Service) ListApps(opts Options) ([]AppStatusInfo, error) {
 		if !ok {
 			continue
 		}
-		expandedAppBin := registry.ExpandHome(spec.AppBin)
-		appInstalled := binaryAvailable(expandedAppBin)
+		appBin := registry.ResolveAppBin(spec)
+		_, appInstalled := registry.ResolveBin([]string{appBin})
 		cliBin, cliInstalled := registry.ResolveCLIBin(spec.CLIBinCandidates)
 
 		out = append(out, AppStatusInfo{
 			Name:              spec.Name,
 			DisplayName:       spec.DisplayName,
-			AppBin:            spec.AppBin,
+			AppBin:            appBin,
 			AppInstalled:      appInstalled,
 			CLIBin:            cliBin,
 			CLIInstalled:      cliInstalled,
@@ -911,17 +910,4 @@ func sortedServerNames(m map[string]mcpconfig.ServerConfig) []string {
 	}
 	sort.Strings(names)
 	return names
-}
-
-func binaryAvailable(bin string) bool {
-	bin = strings.TrimSpace(bin)
-	if bin == "" {
-		return false
-	}
-	if strings.Contains(bin, "/") {
-		info, err := os.Stat(bin)
-		return err == nil && !info.IsDir()
-	}
-	_, err := exec.LookPath(bin)
-	return err == nil
 }

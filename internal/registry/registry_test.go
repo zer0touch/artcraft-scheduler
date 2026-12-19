@@ -5,7 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -182,7 +184,12 @@ func TestBuiltinAppsPresentAndValid(t *testing.T) {
 func TestBuiltinDeepCopy(t *testing.T) {
 	first := Builtin()
 	solid := first["solidcraft"]
+	origAppBin := solid.AppBin
+	origAppBinCandidate := solid.AppBinCandidates[0]
+	origCLICandidate := solid.CLIBinCandidates[0]
+
 	solid.AppBin = "/mutated"
+	solid.AppBinCandidates[0] = "/mutated-app"
 	solid.CLIBinCandidates[0] = "/mutated-cli"
 	solid.ControlArgs[0] = "--mutated"
 	solid.MCPArgs[0] = "mutated"
@@ -193,11 +200,22 @@ func TestBuiltinDeepCopy(t *testing.T) {
 	if _, ok := second["deckcraft"]; !ok {
 		t.Fatal("deleting from Builtin() return map mutated registry")
 	}
-	if second["solidcraft"].AppBin != "/Applications/SolidCraft.app/Contents/MacOS/SolidCraft" {
+	if second["solidcraft"].AppBin != origAppBin {
 		t.Errorf("AppBin mutated: %q", second["solidcraft"].AppBin)
 	}
-	if second["solidcraft"].CLIBinCandidates[0] != "/Applications/SolidCraft.app/Contents/MacOS/solidcraft-cli" {
+	if second["solidcraft"].AppBinCandidates[0] != origAppBinCandidate {
+		t.Errorf("AppBinCandidates mutated: %v", second["solidcraft"].AppBinCandidates)
+	}
+	if second["solidcraft"].CLIBinCandidates[0] != origCLICandidate {
 		t.Errorf("CLIBinCandidates mutated: %v", second["solidcraft"].CLIBinCandidates)
+	}
+	if runtime.GOOS == "darwin" {
+		if second["solidcraft"].AppBin != "/Applications/SolidCraft.app/Contents/MacOS/SolidCraft" {
+			t.Errorf("darwin AppBin = %q", second["solidcraft"].AppBin)
+		}
+		if second["solidcraft"].CLIBinCandidates[0] != "/Applications/SolidCraft.app/Contents/MacOS/solidcraft-cli" {
+			t.Errorf("darwin CLIBinCandidates = %v", second["solidcraft"].CLIBinCandidates)
+		}
 	}
 	if second["solidcraft"].ControlArgs[0] != "--control" {
 		t.Errorf("ControlArgs mutated: %v", second["solidcraft"].ControlArgs)
@@ -556,5 +574,299 @@ func TestIsArtCraftCLI(t *testing.T) {
 
 	if IsArtCraftCLI("npx", overrides) {
 		t.Error("IsArtCraftCLI(\"npx\", overrides) = true, want false")
+	}
+
+	winPositives := []string{
+		`%LOCALAPPDATA%\Programs\SolidCraft\SolidCraft.exe`,
+		`%LOCALAPPDATA%\ArtCraft\DeckCraft\deckcraft-cli.exe`,
+		`C:\Program Files\SolidCraft\SolidCraft.exe`,
+		`C:\Program Files\FutureCraft\FutureCraft.exe`,
+		`C:\Program Files (x86)\FutureCraft\futurecraft-cli.exe`,
+		`C:\Users\alice\AppData\Local\ArtCraft\FutureCraft\FutureCraft.exe`,
+		`C:\Users\alice\.local\bin\effectcraft-cli.exe`,
+		`Craft Anything.exe`,
+		`craft-anything.exe`,
+		`SolidCraft.exe`,
+	}
+	for _, cmd := range winPositives {
+		if !IsArtCraftCLI(cmd, nil) {
+			t.Errorf("IsArtCraftCLI(%q, nil) = false, want true", cmd)
+		}
+	}
+
+	winNegatives := []string{
+		`C:\Program Files\ArtCraft Launcher\ArtCraft Launcher.exe`,
+		`C:\Program Files\ArtCraft Launcher\artcraft-cli.exe`,
+		`C:\Users\alice\AppData\Local\ArtCraft\ArtCraft Launcher\ArtCraft Launcher.exe`,
+		`C:\Users\alice\AppData\Local\ArtCraft\SomeTool\tool.exe`,
+		`C:\Program Files\OrcaSlicer\OrcaSlicer.exe`,
+		`C:\Program Files\SolidCraft\`,
+	}
+	for _, cmd := range winNegatives {
+		if IsArtCraftCLI(cmd, nil) {
+			t.Errorf("IsArtCraftCLI(%q, nil) = true, want false", cmd)
+		}
+	}
+
+	linuxPositives := []string{
+		`~/.local/bin/solidcraft`,
+		`~/.local/share/deckcraft/deckcraft-cli`,
+		`/opt/DesignCraft/designcraft`,
+		`/usr/bin/vectorcraft-cli`,
+		`craft-anything`,
+	}
+	for _, cmd := range linuxPositives {
+		if !IsArtCraftCLI(cmd, nil) {
+			t.Errorf("IsArtCraftCLI(%q, nil) = false, want true", cmd)
+		}
+	}
+}
+
+func TestSpecsForOS(t *testing.T) {
+	t.Run("darwin", func(t *testing.T) {
+		specs := specsForOS("darwin")
+		if len(specs) != 11 {
+			t.Fatalf("expected 11 darwin specs, got %d", len(specs))
+		}
+		solid := specs["solidcraft"]
+		if solid.AppBin != "/Applications/SolidCraft.app/Contents/MacOS/SolidCraft" {
+			t.Errorf("darwin solidcraft AppBin = %q", solid.AppBin)
+		}
+		if !reflect.DeepEqual(solid.AppBinCandidates, []string{"/Applications/SolidCraft.app/Contents/MacOS/SolidCraft"}) {
+			t.Errorf("darwin solidcraft AppBinCandidates = %v", solid.AppBinCandidates)
+		}
+		if solid.CLIBinCandidates[0] != "/Applications/SolidCraft.app/Contents/MacOS/solidcraft-cli" {
+			t.Errorf("darwin solidcraft CLIBinCandidates = %v", solid.CLIBinCandidates)
+		}
+	})
+
+	t.Run("linux", func(t *testing.T) {
+		specs := specsForOS("linux")
+		if len(specs) != 11 {
+			t.Fatalf("expected 11 linux specs, got %d", len(specs))
+		}
+		solid := specs["solidcraft"]
+		if solid.AppBin != "~/.local/bin/solidcraft" {
+			t.Errorf("linux solidcraft AppBin = %q", solid.AppBin)
+		}
+		wantAppCandidates := []string{
+			"~/.local/solidcraft/solidcraft",
+			"~/.local/share/solidcraft/solidcraft",
+			"~/.local/bin/solidcraft",
+			"/opt/SolidCraft/solidcraft",
+			"/usr/local/bin/solidcraft",
+			"/usr/bin/solidcraft",
+			"solidcraft",
+		}
+		for _, want := range wantAppCandidates {
+			if !slices.Contains(solid.AppBinCandidates, want) {
+				t.Errorf("linux solidcraft AppBinCandidates missing %q: %v", want, solid.AppBinCandidates)
+			}
+		}
+		wantCLICandidates := []string{
+			"~/.local/solidcraft/solidcraft-cli",
+			"~/.local/bin/solidcraft-cli",
+			"/opt/SolidCraft/solidcraft-cli",
+			"/usr/local/bin/solidcraft-cli",
+			"/usr/bin/solidcraft-cli",
+			"solidcraft-cli",
+		}
+		for _, want := range wantCLICandidates {
+			if !slices.Contains(solid.CLIBinCandidates, want) {
+				t.Errorf("linux solidcraft CLIBinCandidates missing %q: %v", want, solid.CLIBinCandidates)
+			}
+		}
+		craft := specs["craft-anything"]
+		if !slices.Contains(craft.AppBinCandidates, "/opt/Craft Anything/craft-anything") {
+			t.Errorf("linux craft-anything AppBinCandidates = %v", craft.AppBinCandidates)
+		}
+		if !slices.Contains(craft.AppBinCandidates, "craft-anything") {
+			t.Errorf("linux craft-anything missing bare name: %v", craft.AppBinCandidates)
+		}
+	})
+
+	t.Run("windows", func(t *testing.T) {
+		specs := specsForOS("windows")
+		if len(specs) != 11 {
+			t.Fatalf("expected 11 windows specs, got %d", len(specs))
+		}
+		solid := specs["solidcraft"]
+		wantDefault := `%LOCALAPPDATA%\Programs\SolidCraft\SolidCraft.exe`
+		if solid.AppBin != wantDefault {
+			t.Errorf("windows solidcraft AppBin = %q, want %q", solid.AppBin, wantDefault)
+		}
+		wantAppCandidates := []string{
+			`%LOCALAPPDATA%\Programs\SolidCraft\SolidCraft.exe`,
+			`%LOCALAPPDATA%\ArtCraft\SolidCraft\SolidCraft.exe`,
+			`%ProgramFiles%\SolidCraft\SolidCraft.exe`,
+			`%USERPROFILE%\.local\solidcraft\solidcraft.exe`,
+			`SolidCraft.exe`,
+			`solidcraft.exe`,
+		}
+		if !reflect.DeepEqual(solid.AppBinCandidates, wantAppCandidates) {
+			t.Errorf("windows solidcraft AppBinCandidates = %v, want %v", solid.AppBinCandidates, wantAppCandidates)
+		}
+		wantCLICandidates := []string{
+			`%LOCALAPPDATA%\Programs\SolidCraft\solidcraft-cli.exe`,
+			`%LOCALAPPDATA%\ArtCraft\SolidCraft\solidcraft-cli.exe`,
+			`%ProgramFiles%\SolidCraft\solidcraft-cli.exe`,
+			`%USERPROFILE%\.local\solidcraft\solidcraft-cli.exe`,
+			`%USERPROFILE%\.local\bin\solidcraft-cli.exe`,
+			`solidcraft-cli.exe`,
+		}
+		if !reflect.DeepEqual(solid.CLIBinCandidates, wantCLICandidates) {
+			t.Errorf("windows solidcraft CLIBinCandidates = %v, want %v", solid.CLIBinCandidates, wantCLICandidates)
+		}
+		craft := specs["craft-anything"]
+		if craft.AppBin != `%LOCALAPPDATA%\Programs\Craft Anything\Craft Anything.exe` {
+			t.Errorf("windows craft-anything AppBin = %q", craft.AppBin)
+		}
+		if !slices.Contains(craft.AppBinCandidates, "Craft Anything.exe") || !slices.Contains(craft.AppBinCandidates, "craft-anything.exe") {
+			t.Errorf("windows craft-anything AppBinCandidates = %v", craft.AppBinCandidates)
+		}
+	})
+}
+
+func TestExpandEnvAndHomeCrossPlatform(t *testing.T) {
+	fakeHome := t.TempDir()
+	t.Setenv("HOME", fakeHome)
+	t.Setenv("LOCALAPPDATA", `C:\Users\alice\AppData\Local`)
+	t.Setenv("ProgramFiles", `C:\Program Files`)
+	t.Setenv("USERPROFILE", `C:\Users\alice`)
+	t.Setenv("APPDATA", `C:\Users\alice\AppData\Roaming`)
+	t.Setenv("EMPTY_VAR", "")
+
+	tests := []struct {
+		in   string
+		want string
+	}{
+		{
+			in:   `~\.local\bin\solidcraft-cli.exe`,
+			want: filepath.Join(fakeHome, ".local", "bin", "solidcraft-cli.exe"),
+		},
+		{
+			in:   `~\`,
+			want: fakeHome,
+		},
+		{
+			in:   `%LOCALAPPDATA%\Programs\SolidCraft\SolidCraft.exe`,
+			want: `C:\Users\alice\AppData\Local\Programs\SolidCraft\SolidCraft.exe`,
+		},
+		{
+			in:   `%ProgramFiles%\DesignCraft\designcraft-cli.exe`,
+			want: `C:\Program Files\DesignCraft\designcraft-cli.exe`,
+		},
+		{
+			in:   `%USERPROFILE%\.local\bin\%EMPTY_VAR%\cli.exe`,
+			want: `C:\Users\alice\.local\bin\%EMPTY_VAR%\cli.exe`,
+		},
+		{
+			in:   `%UNSET_CUSTOM_VAR%\app.exe`,
+			want: `%UNSET_CUSTOM_VAR%\app.exe`,
+		},
+		{
+			in:   `%%APPDATA%%\ArtCraft`,
+			want: `%C:\Users\alice\AppData\Roaming%\ArtCraft`,
+		},
+		{
+			in:   `100% real %APPDATA%\ArtCraft`,
+			want: `100% real C:\Users\alice\AppData\Roaming\ArtCraft`,
+		},
+	}
+
+	for _, tc := range tests {
+		if got := ExpandHome(tc.in); got != tc.want {
+			t.Errorf("ExpandHome(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+		if got := ExpandEnvAndHome(tc.in); got != tc.want {
+			t.Errorf("ExpandEnvAndHome(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestResolveBinAndResolveAppBinCrossPlatform(t *testing.T) {
+	tmpDir := t.TempDir()
+	t.Setenv("HOME", tmpDir)
+	t.Setenv("LOCALAPPDATA", tmpDir)
+
+	// Create a Windows-style candidate under %LOCALAPPDATA%\Programs\SolidCraft\solidcraft-cli.exe.
+	winCLI := filepath.Join(tmpDir, "Programs", "SolidCraft", "solidcraft-cli.exe")
+	if err := os.MkdirAll(filepath.Dir(winCLI), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(winCLI, []byte("exe"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	gotCLI, ok := ResolveCLIBin([]string{
+		`%LOCALAPPDATA%\ArtCraft\SolidCraft\solidcraft-cli.exe`,
+		`%LOCALAPPDATA%\Programs\SolidCraft\solidcraft-cli.exe`,
+	})
+	if !ok {
+		t.Fatal("expected ResolveCLIBin to resolve %LOCALAPPDATA% Windows path")
+	}
+	if gotCLI != winCLI {
+		t.Errorf("gotCLI = %q, want %q", gotCLI, winCLI)
+	}
+
+	// Create a Linux-style app candidate under ~/.local/share/deckcraft/deckcraft.
+	linuxApp := filepath.Join(tmpDir, ".local", "share", "deckcraft", "deckcraft")
+	if err := os.MkdirAll(filepath.Dir(linuxApp), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(linuxApp, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	linuxSpecs := specsForOS("linux")
+	deckSpec := linuxSpecs["deckcraft"]
+	if gotApp := ResolveAppBin(deckSpec); gotApp != linuxApp {
+		t.Errorf("ResolveAppBin(linux deckcraft) = %q, want %q", gotApp, linuxApp)
+	}
+
+	// When no candidate exists on disk or in PATH, ResolveAppBin falls back to expanded AppBin.
+	t.Setenv("PATH", filepath.Join(tmpDir, "empty-path"))
+	filmSpec := linuxSpecs["filmcraft"]
+	wantFallback := filepath.Join(tmpDir, ".local", "bin", "filmcraft")
+	if gotFallback := ResolveAppBin(filmSpec); gotFallback != wantFallback {
+		t.Errorf("ResolveAppBin fallback = %q, want %q", gotFallback, wantFallback)
+	}
+
+	// Explicit override AppBin takes precedence over base AppBinCandidates.
+	customApp := filepath.Join(tmpDir, "custom-deckcraft")
+	if err := os.WriteFile(customApp, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	overridden, ok := Lookup("deckcraft", map[string]AppSpec{
+		"deckcraft": {AppBin: customApp},
+	})
+	if !ok {
+		t.Fatal("Lookup failed")
+	}
+	if gotOverridden := ResolveAppBin(overridden); gotOverridden != customApp {
+		t.Errorf("ResolveAppBin(override) = %q, want %q", gotOverridden, customApp)
+	}
+
+	// Direct AppSpec with explicit AppBinCandidates override merges properly.
+	mergedCandidates, ok := Lookup("solidcraft", map[string]AppSpec{
+		"solidcraft": {AppBinCandidates: []string{`/custom/a`, `/custom/b`}},
+	})
+	if !ok {
+		t.Fatal("Lookup failed")
+	}
+	if !reflect.DeepEqual(mergedCandidates.AppBinCandidates, []string{`/custom/a`, `/custom/b`}) {
+		t.Errorf("merged AppBinCandidates = %v", mergedCandidates.AppBinCandidates)
+	}
+
+	// Windows drive-letter path must be treated as a path (not passed to exec.LookPath).
+	if got, ok := ResolveBin([]string{`C:\NonExistent\SolidCraft.exe`}); ok || got != "" {
+		t.Errorf("expected nonexistent drive path to return (\"\", false), got (%q, %v)", got, ok)
+	}
+
+	// Windows fallback AppBin expands %LOCALAPPDATA%.
+	winSpecs := specsForOS("windows")
+	gotWinFallback := ResolveAppBin(winSpecs["designcraft"])
+	if !strings.HasPrefix(gotWinFallback, tmpDir) || !strings.HasSuffix(gotWinFallback, "DesignCraft.exe") {
+		t.Errorf("ResolveAppBin(windows fallback) = %q, expected prefix %q", gotWinFallback, tmpDir)
 	}
 }

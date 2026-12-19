@@ -2,6 +2,7 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -887,4 +888,52 @@ apps: [solidcraft]
 			t.Fatal("expected error for invalid agents node")
 		}
 	})
+}
+
+func TestResolveAppBinCandidatesAndOverride(t *testing.T) {
+	dir := t.TempDir()
+	candBin := writeTempFile(t, dir, "bin/cand-app", "#!/bin/sh\n")
+	overrideBin := filepath.Join(dir, "explicit-override")
+
+	cfgPath := writeTempFile(t, dir, "artcraft.yaml", fmt.Sprintf(`
+registry:
+  cand-app:
+    display_name: Candidate App
+    app_bin: /nonexistent/default-cand-app
+    app_bin_candidates:
+      - /nonexistent/first-candidate
+      - %q
+    supports_control: false
+apps:
+  from-cand:
+    app: cand-app
+  from-override:
+    app: cand-app
+    app_bin: %q
+`, candBin, overrideBin))
+
+	cfg, err := Load(cfgPath)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+
+	resolved, err := cfg.ResolveWithOptions(ResolveOptions{})
+	if err != nil {
+		t.Fatalf("ResolveWithOptions failed: %v", err)
+	}
+	if len(resolved.Apps) != 2 {
+		t.Fatalf("expected 2 resolved apps, got %d", len(resolved.Apps))
+	}
+
+	if got := resolved.Apps[0].AppBin; got != candBin {
+		t.Errorf("from-cand AppBin = %q, want %q", got, candBin)
+	}
+	if got := resolved.Apps[1].AppBin; got != overrideBin {
+		t.Errorf("from-override AppBin = %q, want %q", got, overrideBin)
+	}
+
+	resolved.Registry["cand-app"].AppBinCandidates[0] = "mutated"
+	if cfg.Registry["cand-app"].AppBinCandidates[0] == "mutated" {
+		t.Error("ResolveWithOptions aliased Registry AppBinCandidates")
+	}
 }

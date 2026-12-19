@@ -572,3 +572,51 @@ func TestStartDetachedNoControlAndInvalidBinary(t *testing.T) {
 		t.Error("expected error for nonexistent AppBin")
 	}
 }
+
+func TestResolveBinaryAndIsProcessAlive(t *testing.T) {
+	dir := t.TempDir()
+	binFile := filepath.Join(dir, "mock-app")
+	if err := os.WriteFile(binFile, []byte("stub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := resolveBinary(binFile)
+	if err != nil {
+		t.Fatalf("resolveBinary(%q) failed: %v", binFile, err)
+	}
+	if got != binFile {
+		t.Errorf("resolveBinary(%q) = %q, want %q", binFile, got, binFile)
+	}
+
+	if _, err := resolveBinary(""); err == nil {
+		t.Error("expected error for empty app_bin")
+	}
+	if _, err := resolveBinary(dir); err == nil || !strings.Contains(err.Error(), "is a directory") {
+		t.Errorf("expected directory error, got: %v", err)
+	}
+
+	// Windows-style paths with backslashes must be treated as paths (os.Stat),
+	// not passed to exec.LookPath, even when evaluated cross-platform.
+	for _, winPath := range []string{`C:\Program Files\SolidCraft\SolidCraft.exe`, `.\app.exe`} {
+		_, err := resolveBinary(winPath)
+		if err == nil || !strings.Contains(err.Error(), "not accessible") {
+			t.Errorf("resolveBinary(%q) = %v, want 'not accessible' error", winPath, err)
+		}
+	}
+
+	// Bare binary names fall back to exec.LookPath.
+	_, err = resolveBinary("definitely-missing-artcraft-binary-xyz")
+	if err == nil || !strings.Contains(err.Error(), "not found in PATH") {
+		t.Errorf("expected 'not found in PATH' error for bare name, got: %v", err)
+	}
+
+	if IsProcessAlive(0) {
+		t.Error("IsProcessAlive(0) should be false")
+	}
+	if IsProcessAlive(-42) {
+		t.Error("IsProcessAlive(-42) should be false")
+	}
+	if !IsProcessAlive(os.Getpid()) {
+		t.Errorf("IsProcessAlive(os.Getpid()=%d) should be true", os.Getpid())
+	}
+}

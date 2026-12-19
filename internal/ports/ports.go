@@ -11,7 +11,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -23,12 +22,15 @@ const (
 	// DefaultMaxPort is the default upper bound (inclusive) for dynamic port allocation.
 	DefaultMaxPort = 9000
 
-	// DefaultLockPath is the default flock file used to serialize port allocation across processes.
-	DefaultLockPath = "/tmp/artcraft-scheduler-ports.lock"
-	// DefaultReservationPath is the default JSON file storing active cross-process port reservations.
-	DefaultReservationPath = "/tmp/artcraft-scheduler-reservations.json"
 	// DefaultReservationTTL is the default lifetime of a port reservation.
 	DefaultReservationTTL = 30 * time.Second
+)
+
+var (
+	// DefaultLockPath is the default lock file used to serialize port allocation across processes.
+	DefaultLockPath = filepath.Join(os.TempDir(), "artcraft-scheduler-ports.lock")
+	// DefaultReservationPath is the default JSON file storing active cross-process port reservations.
+	DefaultReservationPath = filepath.Join(os.TempDir(), "artcraft-scheduler-reservations.json")
 )
 
 // Range represents an inclusive TCP port range [Min, Max].
@@ -340,28 +342,22 @@ func (a *Allocator) Release(port int) error {
 }
 
 func (a *Allocator) withLock(fn func() error) error {
-	lockFile := a.lockPath()
-	if err := os.MkdirAll(filepath.Dir(lockFile), 0o755); err != nil {
+	lockPath := a.lockPath()
+	if err := os.MkdirAll(filepath.Dir(lockPath), 0o755); err != nil {
 		return fmt.Errorf("create lock dir: %w", err)
 	}
 
-	f, err := os.OpenFile(lockFile, os.O_CREATE|os.O_RDWR, 0o644)
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
-		return fmt.Errorf("open lock file %q: %w", lockFile, err)
+		return fmt.Errorf("open lock file %q: %w", lockPath, err)
 	}
 	defer func() {
-		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		unlockFile(f)
 		_ = f.Close()
 	}()
 
-	for {
-		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
-		if err == nil {
-			break
-		}
-		if !errors.Is(err, syscall.EINTR) {
-			return fmt.Errorf("acquire flock on %q: %w", lockFile, err)
-		}
+	if err := lockFile(f); err != nil {
+		return fmt.Errorf("acquire lock on %q: %w", lockPath, err)
 	}
 
 	return fn()
@@ -469,15 +465,4 @@ func (a *Allocator) saveReservations(active map[int]Reservation) error {
 	}
 	cleanup = false
 	return nil
-}
-
-func isPIDAlive(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	err := syscall.Kill(pid, 0)
-	if err == nil {
-		return true
-	}
-	return errors.Is(err, syscall.EPERM)
 }

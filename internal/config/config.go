@@ -627,11 +627,12 @@ func (c *Config) ResolveWithOptions(opts ResolveOptions) (*ResolvedConfig, error
 			return nil, fmt.Errorf("app %q: unknown app %q", inst.Name, inst.App)
 		}
 
-		appBin := strings.TrimSpace(inst.AppBin)
-		if appBin == "" {
-			appBin = spec.AppBin
+		var appBin string
+		if strings.TrimSpace(inst.AppBin) != "" {
+			appBin = registry.ExpandHome(strings.TrimSpace(inst.AppBin))
+		} else {
+			appBin = registry.ResolveAppBin(spec)
 		}
-		appBin = registry.ExpandHome(appBin)
 
 		var cliBin string
 		if strings.TrimSpace(inst.CLIBin) != "" {
@@ -682,6 +683,7 @@ func (c *Config) ResolveWithOptions(opts ResolveOptions) (*ResolvedConfig, error
 	if len(c.Registry) > 0 {
 		resolvedRegistry = make(map[string]registry.AppSpec, len(c.Registry))
 		for k, spec := range c.Registry {
+			spec.AppBinCandidates = slices.Clone(spec.AppBinCandidates)
 			spec.CLIBinCandidates = slices.Clone(spec.CLIBinCandidates)
 			spec.ControlArgs = slices.Clone(spec.ControlArgs)
 			spec.MCPArgs = slices.Clone(spec.MCPArgs)

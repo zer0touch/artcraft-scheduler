@@ -15,7 +15,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"artcraft-scheduler/internal/ports"
@@ -225,7 +224,7 @@ func GenerateHexToken(numBytes int) (string, error) {
 
 // IsProcessAlive reports whether pid refers to a currently running process.
 func IsProcessAlive(pid int) bool {
-	return pid > 0 && syscall.Kill(pid, 0) == nil
+	return isProcessAliveOS(pid)
 }
 
 // CheckInstance checks whether the instance process is alive and, for
@@ -295,7 +294,7 @@ func StartDetached(ctx context.Context, req LaunchRequest) (*InstanceState, erro
 	cmd.Stdin = devNull
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	setDetachedSysProcAttr(cmd)
 	cmd.Env = buildEnv(os.Environ(), req)
 
 	startErr := cmd.Start()
@@ -347,8 +346,8 @@ func StartDetached(ctx context.Context, req LaunchRequest) (*InstanceState, erro
 	return state, nil
 }
 
-// StopInstance terminates a running instance with SIGTERM, falling back to
-// SIGKILL if the process does not exit within timeout.
+// StopInstance terminates a running instance gracefully, falling back to
+// forced termination if the process does not exit within timeout.
 func StopInstance(st InstanceState, timeout time.Duration) error {
 	if !IsProcessAlive(st.PID) {
 		return nil
@@ -357,7 +356,7 @@ func StopInstance(st InstanceState, timeout time.Duration) error {
 		timeout = defaultStopTimeout
 	}
 
-	signalProcessOrGroup(st.PID, syscall.SIGTERM)
+	_ = terminateProcess(st.PID, false)
 
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
@@ -371,7 +370,7 @@ func StopInstance(st InstanceState, timeout time.Duration) error {
 		return nil
 	}
 
-	signalProcessOrGroup(st.PID, syscall.SIGKILL)
+	_ = terminateProcess(st.PID, true)
 	killDeadline := time.Now().Add(500 * time.Millisecond)
 	for time.Now().Before(killDeadline) {
 		if !IsProcessAlive(st.PID) {
@@ -380,7 +379,7 @@ func StopInstance(st InstanceState, timeout time.Duration) error {
 		time.Sleep(15 * time.Millisecond)
 	}
 	if IsProcessAlive(st.PID) {
-		return fmt.Errorf("process %d (%s) still alive after SIGKILL", st.PID, st.Name)
+		return fmt.Errorf("process %d (%s) still alive after forced termination", st.PID, st.Name)
 	}
 	return nil
 }
@@ -422,7 +421,7 @@ func resolveBinary(bin string) (string, error) {
 	if bin == "" {
 		return "", errors.New("launcher: app_bin cannot be empty")
 	}
-	if strings.Contains(bin, "/") {
+	if strings.ContainsAny(bin, "/\\") || filepath.VolumeName(bin) != "" {
 		info, err := os.Stat(bin)
 		if err != nil {
 			return "", fmt.Errorf("app_bin %q not accessible: %w", bin, err)
@@ -497,21 +496,11 @@ func sanitizeFilePart(s string) string {
 	return out
 }
 
-func signalProcessOrGroup(pid int, sig syscall.Signal) {
-	if pid <= 0 {
-		return
-	}
-	if pgid, err := syscall.Getpgid(pid); err == nil && pgid == pid {
-		_ = syscall.Kill(-pid, sig)
-	}
-	_ = syscall.Kill(pid, sig)
-}
-
 func killSpawned(pid int) {
 	if !IsProcessAlive(pid) {
 		return
 	}
-	signalProcessOrGroup(pid, syscall.SIGTERM)
+	_ = terminateProcess(pid, false)
 	deadline := time.Now().Add(300 * time.Millisecond)
 	for time.Now().Before(deadline) {
 		if !IsProcessAlive(pid) {
@@ -519,7 +508,7 @@ func killSpawned(pid int) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	signalProcessOrGroup(pid, syscall.SIGKILL)
+	_ = terminateProcess(pid, true)
 }
 
 func readLogTail(path string) string {

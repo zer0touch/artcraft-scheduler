@@ -4,7 +4,7 @@
 
 # artcraft-scheduler
 
-Dynamic MCP application scheduler and launcher for the ArtCraft desktop app suite on macOS.
+Dynamic MCP application scheduler and launcher for the ArtCraft desktop app suite on macOS, Linux, and Windows.
 
 ## Why It Exists
 
@@ -13,7 +13,7 @@ When working across multiple projects or running several ArtCraft desktop apps (
 `artcraft-scheduler` makes initializing a workspace and your coding agents effortless: declare the ArtCraft apps your folder needs in `artcraft.yaml`, and it automatically finds free control ports, launches each app on its assigned port, and wires those dynamic ports directly into your coding agent MCP configs—replacing hardcoded single-app launch scripts (e.g. fixed-port `setup.sh`) and static `mcp_config.json` files with:
 
 - **Dynamic free port allocation** in `7000-9000` by default (YAML- and runtime-overridable), probing both `127.0.0.1:<port>` and `:<port>` before binding.
-- **Cross-process reservation safety** via advisory `flock` (`/tmp/artcraft-scheduler-ports.lock`) and atomic TTL-based reservations (`/tmp/artcraft-scheduler-reservations.json`, 30s TTL) with automatic pruning of expired and dead-PID entries.
+- **Cross-process reservation safety** via advisory file locking (`flock` on macOS/Linux, `LockFileEx` on Windows at `filepath.Join(os.TempDir(), "artcraft-scheduler-ports.lock")`) and atomic TTL-based reservations (`filepath.Join(os.TempDir(), "artcraft-scheduler-reservations.json")`, 30s TTL) with automatic pruning of expired and dead-PID entries.
 - **Multi-app and multi-instance orchestration** from a single `artcraft.yaml` (including running multiple isolated instances of the same app on separate ports/sub-ranges).
 - **Detached background launching & readiness polling**, with automatic `FILMCRAFT_CONTROL_TOKEN` generation, log capture (`artcraft-<name>-<port>.log`), and idempotent re-runs that reuse healthy instances.
 - **Multi-agent & ArtCraft-aware atomic MCP config generation** defaulting to Antigravity (`.agents/mcp_config.json`) with built-in support for Claude Code, Cursor, VS Code / GitHub Copilot, Codex (TOML), Gemini CLI, OpenCode, Zed, Roo Code, and Windsurf—preserving unrelated third-party servers, top-level JSON keys, and Codex TOML comments/tables while replacing ArtCraft server entries cleanly.
@@ -23,8 +23,11 @@ When working across multiple projects or running several ArtCraft desktop apps (
 Requires Go 1.22+.
 
 ```bash
-# Build local binary
+# macOS / Linux
 go build -o artcraft-scheduler .
+
+# Windows (PowerShell / cmd)
+go build -o artcraft-scheduler.exe .
 
 # Or install into $GOBIN / $GOPATH/bin
 go install .
@@ -32,6 +35,31 @@ go install .
 # Or run directly without installing
 go run . help
 ```
+
+Cross-compilation examples:
+
+```bash
+GOOS=linux GOARCH=amd64 go build -o artcraft-scheduler .
+GOOS=windows GOARCH=amd64 go build -o artcraft-scheduler.exe .
+```
+
+## Cross-Platform Support (macOS, Linux, Windows)
+
+- **Binary discovery per OS**:
+  - **macOS**: `/Applications/<DisplayName>.app/Contents/MacOS/...` for desktop apps, plus app-bundle CLIs, `~/.local/<app>/`, `~/.local/bin/`, `/usr/local/bin/`, and `PATH`.
+  - **Linux**: `~/.local/<app>/`, `~/.local/share/<app>/`, `~/.local/bin/`, `/opt/<DisplayName>/`, `/usr/local/bin/`, `/usr/bin/`, and `PATH`.
+  - **Windows**: `%LOCALAPPDATA%\Programs\<DisplayName>\`, `%LOCALAPPDATA%\ArtCraft\<DisplayName>\`, `%ProgramFiles%\<DisplayName>\`, `%USERPROFILE%\.local\<app>\` (plus `%USERPROFILE%\.local\bin\` for CLIs), and `PATH` (`.exe`).
+  - Override defaults per instance via `apps.<name>.app_bin` / `cli_bin`, or globally/per-app in `registry.<app>` via `app_bin`, `app_bin_candidates`, and `cli_bin_candidates` in `artcraft.yaml`.
+- **Cross-process port locking & temp paths**:
+  - `DefaultLockPath` (`artcraft-scheduler-ports.lock`), `DefaultReservationPath` (`artcraft-scheduler-reservations.json`), and default `log_dir` all use `os.TempDir()` (`/tmp` or `$TMPDIR` on macOS/Linux; `%TEMP%` on Windows).
+  - Advisory exclusive locking uses `flock` on macOS/Linux and `kernel32.dll` `LockFileEx` on Windows, with OS-native PID liveness pruning (`kill(pid, 0)` on Unix; `OpenProcess` + `GetExitCodeProcess` on Windows).
+- **Detached launch & stop behavior**:
+  - **macOS / Linux**: Apps launch in a new session (`Setsid: true`) and stop via `SIGTERM`, escalating to `SIGKILL` on force stop (targeting the process group when `Getpgid(pid) == pid`).
+  - **Windows**: Apps launch detached with `CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS` and stop via `taskkill /PID <pid> /T` (adding `/F` on force stop, with an `os.FindProcess` -> `Kill()` fallback).
+- **Windows & Linux config tips**:
+  - In YAML on Windows, prefer forward slashes (`"C:/Program Files/SolidCraft/SolidCraft.exe"`) or double-escaped backslashes (`"C:\\Program Files\\SolidCraft\\SolidCraft.exe"`) in double-quoted strings.
+  - Path fields expand leading `~`, `~/`, and `~\` (via `os.UserHomeDir()`) as well as non-empty `%VAR%` environment variables (e.g. `%LOCALAPPDATA%`, `%ProgramFiles%`, `%USERPROFILE%`).
+  - Agent default paths expand per OS—for example, Windsurf's `~/.codeium/windsurf/mcp_config.json` resolves under `$HOME` on macOS/Linux and `%USERPROFILE%\.codeium\windsurf\mcp_config.json` on Windows.
 
 ## Quickstart
 
@@ -175,7 +203,7 @@ Run `./artcraft-scheduler agents` to inspect all 10 built-in targets from [`inte
 When updating each target file, `artcraft-scheduler` preserves existing user configuration while cleanly replacing ArtCraft entries:
 
 - **Preserved untouched**: unrelated user-added MCP servers (e.g. `github`, `postgres`, remote `url`/`headers` servers), unrelated top-level JSON keys (`$schema`, `inputs`, `theme`, `model`, etc.), and in `.codex/config.toml` all existing `#` comments, top-level keys, formatting, and non-ArtCraft TOML tables.
-- **Replaced or pruned**: any server entry whose name is in the current run's managed apps, was previously managed for that target path in `state_file` (`managed_targets`, with migration fallback from `managed_servers`), or whose `command` is recognized as an ArtCraft CLI/app binary (built-in ArtCraft CLIs, custom `registry`/`apps` binaries, or `/Applications/*Craft*.app/Contents/MacOS/` bundles excluding `ArtCraft Launcher.app`).
+- **Replaced or pruned**: any server entry whose name is in the current run's managed apps, was previously managed for that target path in `state_file` (`managed_targets`, with migration fallback from `managed_servers`), or whose `command` is recognized as an ArtCraft CLI/app binary (built-in ArtCraft CLIs/apps across macOS/Linux/Windows, custom `registry`/`apps` binaries, `/Applications/*Craft*.app/Contents/MacOS/` bundles, or Windows `Program Files` / `ArtCraft` `*Craft*` paths excluding `ArtCraft Launcher`).
 
 ### `apps` Syntax
 
@@ -207,8 +235,8 @@ apps:
 | `enabled` | `*bool` | `true` | Set to `false` to skip this instance without removing its configuration. |
 | `port` | int | `0` (auto) | Preferred control port (`1..65535`). Fails if excluded, reserved, or already listening. |
 | `port_range` | range | Global `port_range` | Per-instance override for dynamic port allocation. |
-| `app_bin` | string | Registry `app_bin` | Override path/command for the desktop app binary (`~` expanded). |
-| `cli_bin` | string | Auto-resolved from `cli_bin_candidates` | Override path/command for the MCP CLI binary (`~` expanded). |
+| `app_bin` | string | Auto-resolved from `app_bin_candidates` / `app_bin` | Override path/command for the desktop app binary (`~`/`~\` and `%VAR%` expanded). |
+| `cli_bin` | string | Auto-resolved from `cli_bin_candidates` | Override path/command for the MCP CLI binary (`~`/`~\` and `%VAR%` expanded). |
 | `control_args` | `[]string` | Registry `control_args` | Override base arguments passed to `app_bin`. |
 | `mcp_args` | `[]string` | Registry `mcp_args` | Override base arguments passed to `cli_bin`. |
 | `extra_app_args` | `[]string` | `[]` | Additional arguments appended to `control_args`. |
@@ -230,7 +258,7 @@ apps:
 
 ## Built-in ArtCraft Apps
 
-All 11 built-in definitions from [`internal/registry/registry.go`](internal/registry/registry.go):
+All 11 built-in definitions from [`internal/registry/registry.go`](internal/registry/registry.go) (paths shown in the table are the **macOS** defaults; on **Linux** and **Windows**, `artcraft-scheduler` automatically probes OS-specific `app_bin_candidates` and `cli_bin_candidates`—such as `~/.local/`, `/opt/`, `/usr/local/bin/`, `/usr/bin/` on Linux and `%LOCALAPPDATA%\Programs\`, `%LOCALAPPDATA%\ArtCraft\`, `%ProgramFiles%\`, `%USERPROFILE%\.local\` on Windows—plus `PATH`, and any app can be overridden via `app_bin` / `cli_bin` / `app_bin_candidates`):
 
 | Name | Display Name | App Binary | Primary CLI Candidates | Control Args / Env | MCP Args | Path / Root Flags |
 | --- | --- | --- | --- | --- | --- | --- |
