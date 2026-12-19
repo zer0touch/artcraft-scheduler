@@ -1,0 +1,9 @@
+# Runtime state and generated agent configs
+.agents/
+artcraft.yaml
+artcraft.yml
+
+# Compiled binaries and OS artifacts
+artcraft-scheduler
+*.log
+.DS_Store

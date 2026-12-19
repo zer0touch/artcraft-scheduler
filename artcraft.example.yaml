@@ -1,0 +1,103 @@
+# Example configuration for artcraft-scheduler.
+# Copy to artcraft.yaml (or .agents/artcraft.yaml) in your project directory.
+
+# Global dynamic TCP port range (inclusive). Default: "7000-9000".
+# Also accepts a single port ("7878" / 7878) or object form: { min: 7000, max: 9000 }.
+port_range: "7000-9000"
+
+# Project workspace root. Relative paths resolve against this directory.
+# Defaults to the config file's directory (or ".").
+workspace: "."
+
+# Target coding agent to configure (default: "antigravity").
+# Use either `agent:` (single target) or `agents:` (multi-target), not both.
+agent: antigravity
+
+# Multi-agent configuration example (comment out `agent:` above if enabling `agents:`):
+# Accepts a scalar string, sequence (strings/objects), or mapping (preserving order):
+# agents:
+#   - antigravity
+#   - claude
+#   - cursor
+#   - vscode
+#   - codex
+#   - name: custom-agent
+#     path: ".custom/mcp.json"
+#     format: "mcp_servers_json"
+
+# Mapping form with per-target overrides:
+# agents:
+#   antigravity: {}
+#   vscode:
+#     path: ".vscode/mcp.json"
+#   codex:
+#     path: ".codex/config.toml"
+#     format: "codex_toml"
+
+# Legacy MCP config path override (relative to workspace). Applies to `antigravity`
+# or a single-target YAML config without an explicit `path:` override.
+# mcp_config: ".agents/mcp_config.json"
+
+# Runtime state tracking launched PIDs, ports, tokens, and per-target managed server keys.
+state_file: ".agents/artcraft-state.json"
+
+# Directory for detached app stdout/stderr logs (defaults to system temp dir).
+# log_dir: "/tmp"
+
+# Maximum time to wait for each control-port app to start listening ("15s", "500ms", or integer seconds).
+startup_timeout: "15s"
+
+# Map syntax preserves declaration order and supports multiple instances of the same app.
+apps:
+  # Default SolidCraft instance: allocates a free port in 7000-9000 and defaults allow_paths to [workspace].
+  solidcraft: {}
+
+  # Second isolated SolidCraft instance with a sub-range override and explicit allow_paths.
+  solidcraft-2:
+    app: solidcraft
+    port_range: "7500-7600"
+    allow_paths:
+      - "./models"
+
+  # FigCraft passes read_roots / write_roots to the app binary via --automation-read-root / --automation-write-root.
+  figcraft:
+    read_roots:
+      - "./assets"
+    write_roots:
+      - "./exports"
+
+  # FilmCraft automatically receives a generated 64-char hex FILMCRAFT_CONTROL_TOKEN unless `token` is set.
+  filmcraft: {}
+
+  # VectorCraft also accepts read_roots / write_roots on the app binary (requires host:port for mcp --connect).
+  # vectorcraft:
+  #   enabled: true
+  #   port: 7890
+  #   read_roots: ["./svgs"]
+  #   write_roots: ["./out"]
+
+# Alternative YAML sequence syntax (simple names or object entries):
+# apps:
+#   - solidcraft
+#   - name: fig-main
+#     app: figcraft
+#     read_roots: ["./assets"]
+#   - name: effect-main
+#     app: effectcraft
+#     write_roots: ["./renders"]
+
+# Optional custom app specs or overrides merged onto built-in ArtCraft definitions:
+# registry:
+#   solidcraft:
+#     app_bin: "/Applications/SolidCraft.app/Contents/MacOS/SolidCraft"
+#   custom-craft:
+#     display_name: "CustomCraft"
+#     app_bin: "/Applications/CustomCraft.app/Contents/MacOS/CustomCraft"
+#     cli_bin_candidates:
+#       - "/Applications/CustomCraft.app/Contents/MacOS/customcraft-cli"
+#       - "customcraft-cli"
+#     control_args: ["--control", "{{port}}"]
+#     mcp_args: ["mcp", "--connect", "127.0.0.1:{{port}}"]
+#     supports_control: true
+#     supports_allow_path: true
+#     notes: "Custom ArtCraft-compatible app"
